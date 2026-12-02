@@ -18,7 +18,7 @@ from data import N_MELS, BLANK_ID
 class Trainer:
     def __init__(self, model, vocab, epochs, lr, train_loader, run_name, val_loader, *, weight_decay=1e-2, warmup_frac=0.15,
                  grad_clip=5.0, device="cpu", blank = BLANK_ID,
-                 evaluator=None):
+                 evaluator=None, stats_path=None):
 
         self.device = device
         if device == "cuda" and not torch.cuda.is_available():
@@ -71,8 +71,9 @@ class Trainer:
         
         self.model.train()
         total = 0.0
+        num_batches = 0
         
-        n_ok = 0  # batches that actually updated the model
+        #n_ok = 0  # batches that actually updated the model
         n_skipped = 0  # batches skipped for a non-finite loss
         n_infeasible = 0  # clips CTC cannot align
         
@@ -89,6 +90,7 @@ class Trainer:
                 self.sched.step()          # keep the LR schedule aligned with the step count
                 continue
             
+            num_batches += 1
             self.optimizer.zero_grad() # resets the gradients before processing the next batch
             loss.backward()
             # prevents exploding gradients by scaling down all parameter gradients proportionally 
@@ -100,7 +102,7 @@ class Trainer:
             total += loss.item()
             
         stats = {
-            "train_loss": total / max(n_ok, 1),
+            "train_loss": total / max(num_batches, 1),
             "lr": self.sched.get_last_lr()[0],
             "infeasible": n_infeasible,
             "skipped": n_skipped,

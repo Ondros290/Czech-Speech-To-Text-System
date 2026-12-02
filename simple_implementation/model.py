@@ -13,8 +13,10 @@ class DownSample(nn.Module):
     def __init__(self, n_mels, d):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Conv1d(n_mels, d, 3, stride=2, padding=1), nn.GELU(),
-            nn.Conv1d(d, d, 3, stride=2, padding=1), nn.GELU(),
+            nn.Conv1d(n_mels, d, 3, stride=2, padding=1), 
+            nn.GELU(),
+            nn.Conv1d(d, d, 3, stride=2, padding=1), 
+            nn.GELU(),
         )
  
     def forward(self, x, lens):  # x: (B, T, F)
@@ -74,7 +76,7 @@ class Transformer(nn.Module):
     def forward(self, x, lens):
  
         x, lens = self.d_sample(x, lens)
-        x = x * math.sqrt(x.size(-1))
+        x = x * math.sqrt(x.size(-1)) # scaling
         # add positional encoding for the first T' positions
         #  + dropout
         x = x + self.pe[:, :x.size(1), :]
