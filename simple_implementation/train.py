@@ -77,6 +77,8 @@ class Trainer:
         n_skipped = 0  # batches skipped for a non-finite loss
         n_infeasible = 0  # clips CTC cannot align
         
+        w_err = w_tot = c_err = c_tot = 0
+        
         for features, feat_lens, target_tokens, target_lengths in self.train_loader:
             log_probabilities, output_lengths = self.model(features.to(self.device), feat_lens) # returns defined in the forward function in Model
             
@@ -101,14 +103,26 @@ class Trainer:
             self.sched.step()
             total += loss.item()
             
+            refs = self.decoder.decode_targets(target_tokens, target_lengths)
+            
+            for k, ref in enumerate(refs):
+                hypothesis = self.decoder.greedy_decode(log_probabilities[k].cpu(), output_lengths[k].item())
+                
+                w_err += self.edit_distance(ref.split(), hypothesis.split())
+                w_tot += len(ref.split())
+                c_err += self.edit_distance(ref, hypothesis)
+                c_tot += len(ref)
+            
         stats = {
             "train_loss": total / max(num_batches, 1),
+            "wer": w_err / max(w_tot, 1),
+            "cer": c_err / max(c_tot, 1),
             "lr": self.sched.get_last_lr()[0],
             "infeasible": n_infeasible,
             "skipped": n_skipped,
             "seconds": time.time() - t0,
         }
-        print(f"epoch {epoch}  train CTC loss {stats['train_loss']:.3f}")
+        print(f"epoch {epoch}  train CTC loss {stats['train_loss']:.3f} train WER {stats['wer']:.3f} train CER {stats['cer']:.3f}")
         return stats
         
 
