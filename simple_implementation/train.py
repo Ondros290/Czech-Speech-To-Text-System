@@ -115,14 +115,14 @@ class Trainer:
             
         stats = {
             "train_loss": total / max(num_batches, 1),
-            "wer": w_err / max(w_tot, 1),
-            "cer": c_err / max(c_tot, 1),
+            "train_wer": w_err / max(w_tot, 1),
+            "train_cer": c_err / max(c_tot, 1),
             "lr": self.sched.get_last_lr()[0],
             "infeasible": n_infeasible,
             "skipped": n_skipped,
             "seconds": time.time() - t0,
         }
-        print(f"epoch {epoch}  train CTC loss {stats['train_loss']:.3f} train WER {stats['wer']:.3f} train CER {stats['cer']:.3f}")
+        print(f"epoch {epoch}  train CTC loss {stats['train_loss']:.3f} train WER {stats['train_wer']:.2%} train CER {stats['train_cer']:.3%}")
         return stats
         
 
