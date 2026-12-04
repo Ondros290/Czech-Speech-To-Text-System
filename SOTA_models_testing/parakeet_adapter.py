@@ -77,7 +77,7 @@ class Transcriber:
         return first_text(self.model.transcribe([audio], **self.kwargs))
 
 
-def load_parakeet(model_id: str = DEFAULT_MODEL, device: str = "cuda"):
+def load_parakeet(model_id: str = DEFAULT_MODEL, device: str = "cpu"):
     import nemo.collections.asr as nemo_asr
     try:                                      # silence NeMo's INFO logging
         from nemo.utils import logging as nemo_logging
@@ -88,7 +88,7 @@ def load_parakeet(model_id: str = DEFAULT_MODEL, device: str = "cuda"):
     return model.to(device).eval()
 
 
-def build_parakeet(model_id: str = DEFAULT_MODEL, device: str = "cuda",
+def build_parakeet(model_id: str = DEFAULT_MODEL, device: str = "cpu",
                    step_ms: int = 1000, _model=None):
     from adapters import ReDecodeAdapter, _cuda_sync
     model = _model if _model is not None else load_parakeet(model_id, device)
@@ -106,7 +106,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Smoke test with the real model")
     ap.add_argument("audio")
     ap.add_argument("--model-id", default=DEFAULT_MODEL)
-    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--device", default="cpu")
     ap.add_argument("--step-ms", type=int, default=1000)
     ap.add_argument("--feed-ms", type=int, default=160)
     a = ap.parse_args()

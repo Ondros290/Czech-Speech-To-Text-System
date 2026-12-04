@@ -1,1 +1,13 @@
 environments/
+__pycache__/
+model_implementation/__pycache__/
+model_implementation/data/
+model_implementation/figures/
+model_implementation/results/
+model_implementation/runs/
+model_implementation/test_audio/
+comparison_results/
+data/
+nemotron/
+vendor/
+wav_files/

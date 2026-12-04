@@ -11,8 +11,7 @@ two steps cannot disagree.
 
 Typical workflow
   1. python prepare_testset.py plan  --segmented sentence_segmented.parquet \
-         --split test --hours 3 --seed 1 --audio-root data/AudioPSP --out data/test_wer
-        -> data/test_wer/plan.json, needed_files.txt (all planned recordings),
+         --split test --hours 3 --seed 1 --audio-root data/AudioPSP d_files.txt (all planned recordings),
            missing_files.txt (planned recordings not yet on disk)
      (add --txt-only to write just missing_files.txt, e.g. to start the download first)
   2. download the missing recordings, e.g.

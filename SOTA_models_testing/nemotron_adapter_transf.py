@@ -60,7 +60,7 @@ class _IdCollector:
 
 
 class NemotronStreamingAdapter(StreamingASR):
-    def __init__(self, model_id: str = "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    def __init__(self, model_id: str = "twobe3/nemotron-czech-0.6b-v1", # nvidia/nemotron-3.5-asr-streaming-0.6b
                  device: str = "cpu", latency_ms: int = 560, language: str = "cs-CZ",
                  dtype: str = "float32", _processor=None, _model=None):
         self.device, self.language = device, language
