@@ -35,7 +35,7 @@ class LogMelFeaturizer:
     def __call__(self, wav):
         x = torch.log(self.mel(wav).squeeze(0) + 1e-6)  # (n_mels, T)
         x = (x - x.mean()) / (x.std() + 1e-5)
-        return x.T.contiguous()  
+        return x.T.contiguous()
     
 class CzechSpeechDS(Dataset):
     def __init__(self, split, featurize, vocab_path = VOCAB_PATH, max_cps = 25):
@@ -52,6 +52,7 @@ class CzechSpeechDS(Dataset):
                 too_fast += 1
             else:
                 kept.append(s)
+                
         self.samples = kept
         print(f"[{split}] {len(kept)} clips (dropped {out_of_vocab} out-of-vocab, "
               f"{too_fast} above {max_cps} chars/s)")
