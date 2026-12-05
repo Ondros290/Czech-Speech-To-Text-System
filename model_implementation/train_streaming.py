@@ -8,7 +8,7 @@ from data_streaming import CzechSpeechDS
 from data_streaming import LogMelFeaturizer
 from data_streaming import collate_function
 from model_streaming import Decoder
-from model_streaming import CNN, Transformer
+from model_streaming import CNN, StreamingTransformer
 
 from torch.utils.data import DataLoader, Subset
 from datetime import datetime
@@ -253,7 +253,7 @@ class MetricLogger:
             f.write(json.dumps(metrics, ensure_ascii=False) + "\n")
 
     
-MODELS = {"cnn": CNN, "transformer": Transformer}
+MODELS = {"cnn": CNN, "transformer": StreamingTransformer}
 
 def compute_global_mean_variance(train_loader, save_path, n_mels=N_MELS):
     # Welford algorithm for calculating variance
