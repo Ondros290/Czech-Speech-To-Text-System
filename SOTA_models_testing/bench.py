@@ -25,7 +25,7 @@ import unicodedata
 import wave
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import numpy as np
 
@@ -50,7 +50,8 @@ class StreamingASR(ABC):
         On is_last=True the adapter must flush and return the final text.
         """
 
-    
+    def sync(self) -> None:
+        """Block until async work (e.g. GPU kernels) is finished."""
 
 
 # --------------------------------------------------------------------------
@@ -59,20 +60,16 @@ class StreamingASR(ABC):
 def normalize(text: str) -> str:
     """Lowercase, NFC, strip punctuation, keep Czech diacritics.
 
-    NOTE: numbers are NOT converted (e.g. "21" vs "dvacet jedna")."""
+    NOTE: numbers are NOT converted (e.g. "21" vs "dvacet jedna"). Decide on a
+    policy for your thesis and apply it to references and hypotheses alike.
+    """
     text = unicodedata.normalize("NFC", text).lower()
     text = re.sub(r"[^\w\s]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def align(ref: list[str], hyp: list[str]):
-    """Levenshtein distance + list of exactly matching (ref_idx, hyp_idx).   
-        Args:        
-    
-        Returns:
-            _type_: edit distance - the minimum number of substitutions, deletions, and insertions needed to turn the hypothesis into the reference
-            matched pairs - he positions of words that are identical in both lists after the best alignment
-        """
+    """Levenshtein distance + list of exactly matching (ref_idx, hyp_idx)."""
     n, m = len(ref), len(hyp)
     d = np.zeros((n + 1, m + 1), dtype=np.int32)
     d[:, 0] = np.arange(n + 1)
@@ -111,22 +108,22 @@ class Step:
 
 def run_stream(asr: StreamingASR, audio: np.ndarray, chunk_ms: int):
     asr.reset()
-    n = int(SR * chunk_ms / 1000) # number of samples per chunk
-    n_chunks = max(1, -(-len(audio) // n)) # number of chunks per audio
+    n = int(SR * chunk_ms / 1000)
+    n_chunks = max(1, -(-len(audio) // n))
     steps: list[Step] = []
     free_at = 0.0
     gc.collect()
     gc.disable()  # avoid GC pauses landing inside a timed call
     try:
         for k in range(n_chunks):
-            chunk = audio[k * n:(k + 1) * n] # take the current chunk from the audio
-            arrival = min((k + 1) * n, len(audio)) / SR # time in seconds of the chunk end in the audio
-            t0 = time.perf_counter() 
-            text = asr.process(chunk, k == n_chunks - 1)  # get the hypothetic text from the ASR model
-            # asr.sync()
-            compute = time.perf_counter() - t0 # save compute time
-            start = max(arrival, free_at) 
-            free_at = start + compute 
+            chunk = audio[k * n:(k + 1) * n]
+            arrival = min((k + 1) * n, len(audio)) / SR
+            t0 = time.perf_counter()
+            text = asr.process(chunk, k == n_chunks - 1)
+            asr.sync()
+            compute = time.perf_counter() - t0
+            start = max(arrival, free_at)
+            free_at = start + compute
             steps.append(Step(arrival, start, free_at, compute, text))
     finally:
         gc.enable()
@@ -162,12 +159,11 @@ def pct(values, q):
 
 
 def evaluate(utt: dict, steps: list[Step], dur: float):
-    
-    hyp, stable = stable_word_times(steps) # time the hypothesis became stable (did not change)
+    hyp, stable = stable_word_times(steps)
 
     if utt.get("words"):
-        pairs = [(normalize(w["w"]), float(w["end"])) for w in utt["words"]]
-        pairs = [(w, e) for w, e in pairs if w]
+        pairs = [(sub, float(w["end"]))
+                 for w in utt["words"] for sub in normalize(w["w"]).split()]
         ref = [w for w, _ in pairs]
         ref_end = [e for _, e in pairs]
     else:
@@ -175,7 +171,7 @@ def evaluate(utt: dict, steps: list[Step], dur: float):
         ref_end = None
 
     errs, matches = align(ref, hyp)
-    computes = [s.compute for s in steps] # processing time
+    computes = [s.compute for s in steps]
     first_emit = next((s.finish for s in steps if s.text.strip()), float("nan"))
 
     row = {
@@ -184,13 +180,13 @@ def evaluate(utt: dict, steps: list[Step], dur: float):
         "n_chunks": len(steps),
         "ref_words": len(ref),
         "errors": errs,
-        "rtf": sum(computes) / dur, # real time factor
-        "chunk_compute_p50_ms": 1000 * pct(computes, 50), # per chunk compute
+        "rtf": sum(computes) / dur,
+        "chunk_compute_p50_ms": 1000 * pct(computes, 50),
         "chunk_compute_p95_ms": 1000 * pct(computes, 95),
         "chunk_compute_max_ms": 1000 * max(computes),
         "queue_delay_max_ms": 1000 * max(s.start - s.arrival for s in steps),
         # time from the last audio sample until the final transcript exists
-        "final_latency_ms": 1000 * (steps[-1].finish - dur), # time from the last audio sample to the final transcript existing.
+        "final_latency_ms": 1000 * (steps[-1].finish - dur),
         "first_emit_s": first_emit,
     }
 
@@ -198,7 +194,7 @@ def evaluate(utt: dict, steps: list[Step], dur: float):
     if ref_end is not None:
         word_lat = [stable[j] - ref_end[i] for i, j in matches]
         if word_lat:
-            row["first_word_latency_ms"] = 1000 * word_lat[0] # latency is words stable time minus the reference word’s end time
+            row["first_word_latency_ms"] = 1000 * word_lat[0]
             row["word_lat_p50_ms"] = 1000 * pct(word_lat, 50)
             row["word_lat_p90_ms"] = 1000 * pct(word_lat, 90)
     return row, word_lat
@@ -207,11 +203,20 @@ def evaluate(utt: dict, steps: list[Step], dur: float):
 # --------------------------------------------------------------------------
 # I/O
 # --------------------------------------------------------------------------
+def _ffmpeg_decode(path: str) -> np.ndarray:
+    import subprocess
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1",
+                        "-ar", str(SR), "-"], capture_output=True, check=True)
+    return np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+
 def load_audio(path: str) -> np.ndarray:
     try:
         import soundfile as sf
         x, sr = sf.read(path, dtype="float32", always_2d=False)
-    except ImportError:  # stdlib fallback: 16-bit PCM WAV only
+    except ImportError:  # no soundfile: stdlib for WAV, ffmpeg for everything else (flac, mp3, ...)
+        if not path.lower().endswith(".wav"):
+            return np.ascontiguousarray(_ffmpeg_decode(path), dtype=np.float32)
         with wave.open(path, "rb") as w:
             sr, ch = w.getframerate(), w.getnchannels()
             x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
@@ -227,12 +232,37 @@ def load_audio(path: str) -> np.ndarray:
     return np.ascontiguousarray(x, dtype=np.float32)
 
 
-def load_manifest(path: str, max_utts: int | None): # file with transcipt, information about timing and links to audio files
+def resolve_audio(audio: str, manifest_dir: Path, audio_root: str | None = None) -> Path:
+    """Find the audio file. Manifests store paths relative to their own folder; old
+    manifests with absolute (possibly Windows) paths are healed by looking for
+    <manifest folder>/wav/<file name>, so a manifest survives a move (e.g. into WSL)."""
+    p = Path(audio)
+    candidates = [p, manifest_dir / p, manifest_dir / "wav" / PureWindowsPath(audio).name]
+    if audio_root:                       # manifests that store paths relative to the dataset root
+        candidates.insert(1, Path(audio_root) / p)
+    for c in candidates:
+        if c.is_file():
+            return c
+    raise FileNotFoundError(f"audio not found: {audio} (tried {[str(c) for c in candidates]})")
+
+
+def load_manifest(path: str, max_utts: int | None, audio_root: str | None = None):
+    """Read a JSONL manifest. Accepted fields: id, text, and the audio location under
+    'audio' or 'path' (relative to --audio-root, the manifest folder, or absolute).
+    If the record has 'norm_text' (an already normalised reference), it is used as the
+    reference text and the original is kept as 'text_raw'."""
     utts = []
+    manifest_dir = Path(path).resolve().parent
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.strip():
             u = json.loads(line)
-            u["_audio"] = load_audio(u["audio"])  # pre-load: no disk I/O in timing
+            u["audio"] = u.get("audio") or u["path"]
+            if u.get("norm_text"):
+                u["text_raw"], u["text"] = u.get("text"), u["norm_text"]
+            u["_audio"] = load_audio(str(resolve_audio(u["audio"], manifest_dir, audio_root)))  # pre-load: no disk I/O in timing
+            if len(u["_audio"]) < SR // 10:      # empty / truncated file: skip instead of crashing
+                print(f"WARNING: skipping {u['id']}: audio shorter than 0.1 s ({u['audio']})")
+                continue
             utts.append(u)
             if max_utts and len(utts) >= max_utts:
                 break
@@ -249,6 +279,11 @@ def env_info(device: str) -> dict:
             info["gpu"] = torch.cuda.get_device_name(0)
     except ImportError:
         pass
+    for pkg in ("nemo", "transformers", "faster_whisper", "vosk"):
+        try:
+            info[pkg] = getattr(__import__(pkg), "__version__", "unknown")
+        except Exception:
+            pass
     return info
 
 
@@ -259,13 +294,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--adapter", required=True, help="see adapters.build()")
-    ap.add_argument("--model-id", default=None)
+    ap.add_argument("--audio-root", default=None,
+                    help="folder that the manifest's audio paths are relative to (e.g. the dataset root)")
+    ap.add_argument("--model-id", default=None,
+                    help="whisper: model size (default large-v3); w2v2: Hugging Face repo id or folder "
+                         "(required); vosk: model folder (required); parakeet/nemotron: has a default")
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--chunk-ms", type=int, nargs="+", default=[64, 128])
+    ap.add_argument("--chunk-ms", type=int, nargs="+", default=[160, 320, 640])
     ap.add_argument("--step-ms", type=int, default=1000,
                     help="re-decode interval for offline models wrapped for streaming")
     ap.add_argument("--native-ms", type=int, default=560,
-                        help="Nemotron streaming latency preset (80/320/560/1120); run one value per --out")
+                    help="Nemotron streaming latency preset (80/320/560/1120); run one value per --out")
     ap.add_argument("--language", default="cs-CZ", help="language prompt for Nemotron")
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--warmup", type=int, default=3, help="untimed warm-up utterances")
@@ -274,24 +313,24 @@ def main():
     args = ap.parse_args()
 
     from adapters import build
-    asr = build(args.adapter, args) # builds the model according to input arguments
-    utts = load_manifest(args.manifest, args.max_utts) # preloads audio
-    print(f"{len(utts)} utterances, adapter={asr.name}") 
+    asr = build(args.adapter, args)
+    utts = load_manifest(args.manifest, args.max_utts, args.audio_root)
+    print(f"{len(utts)} utterances, adapter={asr.name}")
 
-    rows, pooled = [], {}
+    rows, pooled, hyps = [], {}, []
     for chunk_ms in args.chunk_ms:
         for u in utts[: args.warmup]:                      # warm-up, discarded
             run_stream(asr, u["_audio"], chunk_ms)
         pool = pooled.setdefault(chunk_ms, [])
-        """ if chunk_ms not in pooled:
-            pooled[chunk_ms] = []
-        pool = pooled[chunk_ms] """
-        for rep in range(args.repeats): # repeat multiple times
+        for rep in range(args.repeats):
             for u in utts:
-                steps, dur = run_stream(asr, u["_audio"], chunk_ms) # returns steps: hypothesis + timing_info
-                row, wl = evaluate(u, steps, dur)  
+                steps, dur = run_stream(asr, u["_audio"], chunk_ms)
+                row, wl = evaluate(u, steps, dur)
                 row.update(model=asr.name, chunk_ms=chunk_ms, rep=rep)
                 rows.append(row)
+                if rep == 0:  # final transcript, for error analysis / comparing implementations
+                    hyps.append({"id": u["id"], "model": asr.name, "chunk_ms": chunk_ms,
+                                 "hyp": steps[-1].text})
                 pool.extend(wl)
         print(f"  chunk {chunk_ms} ms done")
 
@@ -301,6 +340,10 @@ def main():
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(rows)
+
+    with open(f"{args.out}_hyp.jsonl", "w", encoding="utf-8") as f:
+        for h in hyps:
+            f.write(json.dumps(h, ensure_ascii=False) + "\n")
 
     # summary per chunk size
     summary = {"env": env_info(args.device), "model": asr.name, "results": {}}
