@@ -78,7 +78,6 @@ class Inference:
         w_err = w_tot = c_err = c_tot = 0
         tot_comp = 0
         dur_tot = 0
-        batch_number = 0
         i = 0
         
         with open(out_dir / "hypotheses.jsonl", "w", encoding="utf-8") as f:
@@ -147,36 +146,26 @@ if __name__ == "__main__":
     
     args = a.parse_args()
     
-    
-    
-        
-        
     model = args.model
     device = args.device
     weights_path = args.weights_path
     featurizer = LogMelFeaturizer()
     predictor = Inference(model, weights_path, featurizer, device)    
     
-    
     if args.cmd == "eval":     
-        
-        
         
         run = Path(args.weights_path).parent.name
         
         out_dir = Path(args.out or f"results/{run}__test")
         
-        logger = MetricLogger(out_dir)
-        
-        metrics = predictor.evaluate(args.bs, args.workers)
-        
-        
-        metrics.update({
+        summary = predictor.evaluate(args.bs, args.workers)
+           
+        summary.update({
             "weights": args.weights_path, "model": args.model,
             "device": args.device, "timestamp": datetime.now().isoformat(timespec="seconds"),
         })
         
-        json.dumps(metrics, ensure_ascii=False, indent=1)
+        (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
         
         
     if args.cmd == "single":

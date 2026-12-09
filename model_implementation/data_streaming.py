@@ -55,14 +55,12 @@ class LogMelFeaturizer:
         return self.get_log_mel(padded_wav)
     
     def frames(self, wav):                          
-        # TODO 13: mel -> log(x + 1e-6) -> (x - mean) / std per mel bin -> (T, 80)
         x = self.mel(wav).squeeze(0)                 
         x = torch.log(x + 1e-6).transpose(0, 1)      
         return x
     
     def step(self, chunk, buf):                      # chunk (1, n), n a multiple of 160
-        # TODO 16: concatenate buf and chunk, compute frames, keep the last `self.pad` samples.
-        #          How many frames come out for n new samples?
+   
         wav = torch.cat([buf, chunk], dim=0)        # 1-D
         frames = self.frames(wav.unsqueeze(0))      # 2-D             # (n // 160, 80)
         next_buf = wav[-self.overlap:]               
@@ -296,10 +294,7 @@ def keep(meta, min_dur, max_dur):
     return True
         
 def save_sample(sample, split, audio_rel_path, id):
-    # TODO 13: make sure audio is mono 16 kHz (cast the audio column to a
-    #          target sampling rate, or resample yourself).
-    # TODO 14: save each clip (or its log-mel tensor) under out_dir.
-    # TODO 15: write an index file: id, path, text, duration, speaker, split.
+
     meta = sample["json"]
     
     raw_flac = sample["flac"]

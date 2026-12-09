@@ -18,6 +18,15 @@ import os
 
 from data_streaming import N_MELS, BLANK_ID
 
+def edit_distance(a, b):
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
 class Trainer:
     def __init__(self, model, vocab, epochs, lr, train_loader, run_name, val_loader, *, weight_decay=1e-2, warmup_frac=0.15,
                  grad_clip=5.0, device="cpu", blank = BLANK_ID,
@@ -112,9 +121,9 @@ class Trainer:
             for k, ref in enumerate(refs):
                 hypothesis = self.decoder.greedy_decode(log_probabilities[k].cpu(), output_lengths[k].item())
                 
-                w_err += self.edit_distance(ref.split(), hypothesis.split())
+                w_err += edit_distance(ref.split(), hypothesis.split())
                 w_tot += len(ref.split())
-                c_err += self.edit_distance(ref, hypothesis)
+                c_err += edit_distance(ref, hypothesis)
                 c_tot += len(ref)
             
         stats = {
@@ -162,9 +171,9 @@ class Trainer:
             for k, ref in enumerate(refs):
                 hypothesis = self.decoder.greedy_decode(log_probabilities[k].cpu(), output_lengths[k].item())
                
-                w_err += self.edit_distance(ref.split(), hypothesis.split())
+                w_err += edit_distance(ref.split(), hypothesis.split())
                 w_tot += len(ref.split())
-                c_err += self.edit_distance(ref, hypothesis)
+                c_err += edit_distance(ref, hypothesis)
                 c_tot += len(ref)
                 
                 if shown < show:
@@ -180,14 +189,7 @@ class Trainer:
         print(f"val_loss: {metrics['val_loss']:.4f} | WER: {metrics['wer']:.2%}| CER: {metrics['cer']:.2%}  | infeasible clips {n_infeasible} | skipped batches {n_skipped}")
         return metrics
 
-    def edit_distance(self, a, b):
-        prev = list(range(len(b) + 1))
-        for i, x in enumerate(a, 1):
-            cur = [i]
-            for j, y in enumerate(b, 1):
-                cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
-            prev = cur
-        return prev[-1]
+    
 
     def fit(self, t0):
 
@@ -219,6 +221,7 @@ class Trainer:
             "epoch": epoch,
             "best_score": self.best_score,
             "vocab": self.vocab,
+            "model_config": self.model.model_config,
         }, path)
 
     def load(self, path, resume=False):

@@ -44,25 +44,19 @@ class CausalConv1d(nn.Module):
     def __init__(self, c_in, c_out, k, stride=1, dilation=1):
         super().__init__()
         self.c_in = c_in
-        self.left_pad = dilation * (k - 1)   # frames of past context this layer needs
-        # TODO 1: self.conv = nn.Conv1d(...) with padding=0 (padding is done by hand)
+        self.left_pad = dilation * (k - 1)   # frames of past context 
         self.conv = nn.Conv1d(c_in, c_out, k, stride=stride, padding=0, dilation=dilation)
 
-    def forward(self, x):                # offline: x (B, C, T)
-        # TODO 2: pad `self.left` zeros on the LEFT only (F.pad on the last axis), then conv.
-        #         Check: with stride 1 the output length must equal T.
+    def forward(self, x): # x (B, C, T)
         x = F.pad(x, (self.left_pad, 0))
         return self.conv(x)
 
     def init_state(self, batch, device):
-        # TODO 3: a buffer of zeros, shape (batch, c_in, self.left).
-        #         Why zeros? What does the offline forward() put there?
+   
         return torch.zeros(batch, self.c_in, self.left_pad, device=device)
 
-    def step(self, x, buf):              # streaming: x (B, C, n) new frames only
-        # TODO 4: concatenate buf and x along time, run self.conv, and
-        #         build the new buffer from the LAST `self.left` frames of the
-        #         concatenation (not of x alone -- why?). Return (out, new_buf).
+    def step(self, x, buf):
+    
         x = torch.cat((buf, x), dim=2)
         out = self.conv(x)
         new_buf = x[:, :, -self.left_pad:]
@@ -93,8 +87,7 @@ class DilatedResBlock(nn.Module):
         return F.relu(x + out)
     
     def step(self, x, buf):
-        # TODO 7: identical to forward(), except the dilated conv uses its step() method.
-        #         Return (out, new_buf).
+        
         out, new_buf = self.conv1.step(x, buf)
         out = self.batch_norm_1(out)
         out = self.relu(out)
@@ -111,6 +104,12 @@ class CNN(nn.Module):
     def __init__(self, vocab, stats_path, d=256, k=5, dilations=(1, 2, 4, 8, 1, 2, 4, 8), p=0.1):
         super().__init__()
         self.mean_var = GlobalMeanVar(stats_path)
+        self.config = {
+            "d": d,
+            "k": k,
+            "dilations": dilations,
+            "p": p,
+        }
         self.d_sample = DownSample(N_MELS, d)
         # doubling dilations - used for growing receptive field
         self.blocks = nn.Sequential(*[DilatedResBlock(d, k, dl, p) for dl in dilations]) 
@@ -123,9 +122,7 @@ class CNN(nn.Module):
         return self.fc(x).log_softmax(-1), lens  # LINEAR LAYER
     
     def init_state(self, batch=1, device="cpu"):
-        # TODO 10: a list with one buffer per CausalConv1d, in the order they are used.
-        #          Print the buffer sizes. The sum over the residual blocks should equal
-        #          (receptive field - 1). Does it?
+ 
         buffers = []
 
         for conv in [self.d_sample.conv1, self.d_sample.conv2]:
@@ -147,9 +144,6 @@ class CNN(nn.Module):
         
     @torch.no_grad()
     def step(self, x, state):            # x (B, n, 80); n must be a multiple of 4
-        # TODO 11: run the same layers as forward(), threading the buffers through.
-        #          Return (log_probs of shape (B, n // 4, V), new_state).
-        # state - list of buffers
         
         x = self.mean_var(x) 
         
@@ -166,42 +160,32 @@ class CNN(nn.Module):
         return self.fc(x).log_softmax(-1), front+block_bufs
     
 def chunk_mask(T, lens, chunk, left_chunks, heads, device):
-    """Boolean mask for nn.MultiheadAttention, shape (B * heads, T, T).
-    PyTorch convention here: True = this key is NOT allowed. (F.scaled_dot_product_attention
-    uses the OPPOSITE convention for bool masks -- do not mix them up.)"""
-    # TODO 1: chunk index of every frame: arange(T) // chunk
+
+    # chunk index of every frame: arange(T) // chunk
     position = torch.arange(T, device=device)
     chunk_ids = position // chunk
-    # TODO 2: allowed[i, j] = (chunk_i - left_chunks <= chunk_j) and (chunk_j <= chunk_i)   -> (T, T)
+ 
     chunk_i = chunk_ids.unsqueeze(1) # (T, 1)
     chunk_j = chunk_ids.unsqueeze(0) # (1, T)
     
     allowed = (chunk_i - left_chunks <= chunk_j) & (chunk_j <= chunk_i) # matrix of allowed keys that the query can look at
     # past context is limited with left chunks
     
-    # TODO 3: expand to (B, T, T); keys at or beyond lens[b] (padding) are not allowed
     # mask out padded keys
     valid_frames = position.unsqueeze(0) < lens.to(device).unsqueeze(1) # (B, T) # B - each item's valid length
     allowed = allowed.unsqueeze(0) & valid_frames.unsqueeze(1)
     
-    # TODO 4: queries that are padding: allow every key in their row. Why? What happens to a softmax
     is_pad_query = ~valid_frames.unsqueeze(2)  # (B, T, 1)
     allowed = allowed | is_pad_query  # (B, T, T)
     
-    #         over a row that is entirely masked, and what does 0 * NaN do in the next layer?
-    # TODO 5: invert so True = not allowed; repeat_interleave(heads, dim=0)
     not_allowed = ~allowed
     return not_allowed.repeat_interleave(heads, dim=0)
 
 class StreamingTransformerEncoderLayer(nn.Module):
-    """Pre-LN Transformer layer written by hand so it can keep a cache.
-    Tip: use the same attribute names as nn.TransformerEncoderLayer (self_attn, linear1,
-    linear2, norm1, norm2) so weights of your offline Transformer can be loaded by renaming keys."""
 
     def __init__(self, d, heads, ff, p):
         super().__init__()
-        # TODO 6: norm1, norm2 (LayerNorm); self_attn = nn.MultiheadAttention(d, heads, dropout=p,
-        #         batch_first=True); linear1/linear2 with ReLU and dropout in between; dropouts
+
         self.norm1 = nn.LayerNorm(d)
         self.norm2 = nn.LayerNorm(d)
         
@@ -215,9 +199,8 @@ class StreamingTransformerEncoderLayer(nn.Module):
         self.dropout1 = nn.Dropout(p)
         self.dropout2 = nn.Dropout(p)
 
-    def forward(self, x, attn_mask):                 # offline / training
-        # TODO 7: x = x + drop(attn(h, h, h, attn_mask=...)) with h = norm1(x);
-        #         x = x + drop(ff(norm2(x)))
+    def forward(self, x, attn_mask):  # offline / training
+
         x_norm = self.norm1(x)
         att_out, _ = self.attention(x_norm, x_norm, x_norm, attn_mask=attn_mask, need_weights=False)
         x = x + self.dropout1(att_out)
@@ -231,12 +214,9 @@ class StreamingTransformerEncoderLayer(nn.Module):
         
         return x
         
-    def step(self, x, cache, max_cache):             # streaming: x (B, C, d), cache (B, <=max_cache, d)
-        # TODO 8: h = norm1(x); kv = cat([cache, h], dim=1); attention with query h and key/value kv,
-        #         no mask; residual + feed-forward as in forward().
-        #         new_cache = last max_cache frames of kv. Cache h (the NORMALISED input), not x: why?
-        #         Return (x, new_cache).
-        
+    def step(self, x, cache, max_cache):   # streaming: x (B, C, d), cache (B, <=max_cache, d)
+ 
+       
         x_norm = self.norm1(x)
         kv = torch.cat([cache, x_norm], dim=1)
         
@@ -253,22 +233,28 @@ class StreamingTransformerEncoderLayer(nn.Module):
         
         new_cache = kv[:, max(0, kv.size(1) - max_cache):] # last max cache samples
         
-        
-        
         return x, new_cache
 
 class StreamingTransformer(nn.Module):
     def __init__(self, vocab, stats_path, d=256, heads=4, layers=4, ff=1024, p=0.1,
                  chunk=8, left_chunks=4, max_len=5000):
         super().__init__()
+        self.config = {
+            "d": d,
+            "heads": heads,
+            "layers": layers,
+            "ff": ff,
+            "p": p,
+            "chunk":chunk,
+            "left_chunks":left_chunks,
+            "max_len":max_len,
+        }
         self.chunk = chunk
         self.left_chunks = left_chunks
         self.heads = heads
         self.d = d
         self.max_cache = chunk * left_chunks         # frames cached per layer
-        # TODO 9: GlobalMeanVar(stats_path), causal DownSample(N_MELS, d), sinusoidal PE buffer
-        #         (1, max_len, d), dropout, ModuleList of StreamingEncoderLayer, final LayerNorm,
-        #         Linear(d, len(vocab))
+  
         self.mean_var = GlobalMeanVar(stats_path)
         
         self.d_sample = DownSample(N_MELS, d)
@@ -288,8 +274,7 @@ class StreamingTransformer(nn.Module):
         self.fc = nn.Linear(d, len(vocab))
         
     def forward(self, x, lens):                      # x (B, T, 80)
-        # TODO 10: normalise -> downsample (new lens) -> * sqrt(d) -> + PE[:, :T] -> dropout
-        #          -> chunk_mask(T', lens', ...) -> each layer(x, mask) -> norm -> fc -> log_softmax
+  
         x = self.mean_var(x)
                 
         x, lens = self.d_sample(x, lens)
@@ -317,8 +302,7 @@ class StreamingTransformer(nn.Module):
         return probabilities, lens
 
     def init_state(self, batch=1, device="cpu"):
-        # TODO 11: front-end buffers (as in the CNN), one EMPTY cache (batch, 0, d) per layer,
-        #          and a frame offset 0. Which of these change shape as streaming proceeds?
+
         buffers = []
             
         for conv in [self.d_sample.conv1, self.d_sample.conv2]:
@@ -337,16 +321,14 @@ class StreamingTransformer(nn.Module):
         return buffers
 
     @torch.no_grad()
-    def step(self, x, state):                        # x (B, 4 * chunk, 80): exactly one chunk
-        # TODO 12: assert the chunk size; normalise; front-end step; scale; add PE rows
-        #          offset ... offset + chunk; dropout; thread caches through the layers;
-        #          norm -> fc -> log_softmax; update the offset. Return (log_probs, new_state).
+    def step(self, x, state): # x (B, 4 * chunk, 80): exactly one chunk
+
         x = self.mean_var(x)
                             
         x, front = self.d_sample.step(x, state[:2])
         
         x = x * math.sqrt(x.size(-1)) # scaling
-        # add positional encoding for the first T' positions
+        # positional encoding for the first T' positions
         #  + dropout
         B, T, _ = x.shape
         offset = state[-1]
@@ -449,13 +431,16 @@ class Decoder:
         self.vocab = vocab
         self.blank_id = BLANK_ID
         self.prev = None
+        
+    def reset(self):
+        self.prev = None
     
     def greedy_decode_step(self, log_probs):  # (T, C)
         ids = log_probs.argmax(-1).tolist() # ids of the highest probabilities
         out = []
 
         for i in ids:
-            if i != self.prev and i != 0:  # collapse repeats, then drop blanks
+            if i != self.prev and i != self.blank_id:  # collapse repeats, then drop blanks
                 out.append(self.vocab[i])
             self.prev = i
         return "".join(out)

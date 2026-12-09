@@ -264,10 +264,7 @@ def keep(meta, min_dur, max_dur):
     return True
         
 def save_sample(sample, split, audio_rel_path, id):
-    # TODO 13: make sure audio is mono 16 kHz (cast the audio column to a
-    #          target sampling rate, or resample yourself).
-    # TODO 14: save each clip (or its log-mel tensor) under out_dir.
-    # TODO 15: write an index file: id, path, text, duration, speaker, split.
+
     meta = sample["json"]
     
     raw_flac = sample["flac"]

@@ -3,13 +3,11 @@ plot_runs.py -- training curves from runs/<name>/metrics.jsonl.
 
     python plot_runs.py runs/cnn_overfit
     python plot_runs.py runs/cnn runs/transformer --out figures
-
-Writes loss.png/.pdf and error_rates.png/.pdf. Several runs are overlaid
-(one colour per run) so you can compare the CNN and the Transformer.
 """
 import argparse
 import json
 from pathlib import Path
+import matplotlib.ticker as ticker
 
 import matplotlib.pyplot as plt
 
@@ -18,7 +16,6 @@ plt.rcParams.update({"font.size": 11, "axes.spines.top": False,
 
 
 def read_metrics(run):
-    """One row per epoch; if an epoch appears twice (resumed run), the later wins."""
     rows = {}
     with open(Path(run) / "metrics.jsonl", encoding="utf-8") as f:
         for line in f:
@@ -53,13 +50,17 @@ def main():
     fig, ax = plt.subplots()
     for i, (name, rows) in enumerate(data.items()):
         x, y = series(rows, "train_loss")
-        ax.plot(x, y, color=f"C{i}", label=f"{name} train")
-        """ x, y = series(rows, "val_loss")
+        ax.plot(x, y, marker="o", markersize=2, color=f"C{i}",linewidth=0.8, label=f"train loss")
+        x, y = series(rows, "val_loss")
         if x:
-            ax.plot(x, y, color=f"C{i}", linestyle="--", label=f"{name} validation") """
+            ax.plot(x, y, marker="o", markersize=2, color="red", linewidth=0.8, label=f"validation loss")
+    ax.set_xscale("log")
+    ax.set_xticks([1, 2, 5, 10, 20, 50, 80])
+    ax.set_ylim(0, 2.5)
+    ax.xaxis.set_major_formatter(ticker.ScalarFormatter())
     ax.set_xlabel("Epoch")
     ax.set_ylabel("CTC loss")
-    # ax.legend(frameon=False)
+    ax.legend(frameon=True)
     ax.grid(True)
     save(fig, out, "loss")
 
@@ -68,18 +69,21 @@ def main():
     for i, (name, rows) in enumerate(data.items()):
         x, y = series(rows, "wer", 100)
         if x:
-            ax.plot(x, y, color=f"C{i}", label="WER")
+            ax.plot(x, y, marker="o",markersize=2,linewidth=0.8, color=f"C{i}", label="WER")
             
         x, y = series(rows, "cer", 100)
         if x:
-            ax.plot(x, y, color=f"C{i}", linestyle="--", label="CER")
+            ax.plot(x, y, marker="o", markersize=2, linewidth=0.8, color="red", label="CER")
+    ax.set_xscale("log")
+    ax.set_xticks([1, 2, 5, 10, 20, 50, 80])
+    ax.set_ylim(0, 100)
+    ax.xaxis.set_major_formatter(ticker.ScalarFormatter())
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Error rate (%)")
-    ax.legend(frameon=False)
+    ax.legend(frameon=True)
     ax.grid(True)
     save(fig, out, "error_rates")
 
-    # text summary for the thesis table
     for name, rows in data.items():
         with_val = [r for r in rows if r.get("val_loss") is not None]
         if with_val:
